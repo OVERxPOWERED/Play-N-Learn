@@ -13,6 +13,11 @@ interface EnvSchemaShape {
   NODE_ENV: 'development' | 'production' | 'test';
   NEXT_PUBLIC_API_URL: string;
   OGL_RENDER_MODE: 'webgl' | 'webgl2' | 'auto';
+  GOOGLE_CLIENT_ID: string;
+  GOOGLE_CLIENT_SECRET: string;
+  STEAM_API_KEY: string;
+  DISCORD_CLIENT_ID: string;
+  DISCORD_CLIENT_SECRET: string;
   // Optional variables with defaults
   LOG_LEVEL?: 'debug' | 'info' | 'warn' | 'error';
   RATE_LIMIT_MAX?: string;
@@ -86,6 +91,26 @@ function validateNextAuthSecret(value: string): boolean {
   return validateNonEmptyString(value, 'NEXTAUTH_SECRET') && value.length >= 32;
 }
 
+function validateGoogleClientId(value: string): boolean {
+  return validateNonEmptyString(value, 'GOOGLE_CLIENT_ID') && value.endsWith('.apps.googleusercontent.com');
+}
+
+function validateGoogleClientSecret(value: string): boolean {
+  return validateNonEmptyString(value, 'GOOGLE_CLIENT_SECRET') && value.startsWith('GOCSPX-');
+}
+
+function validateSteamApiKey(value: string): boolean {
+  return validateNonEmptyString(value, 'STEAM_API_KEY') && /^[A-F0-9]{32}$/i.test(value);
+}
+
+function validateDiscordClientId(value: string): boolean {
+  return validateNonEmptyString(value, 'DISCORD_CLIENT_ID') && /^\d{17,19}$/.test(value);
+}
+
+function validateDiscordClientSecret(value: string): boolean {
+  return validateNonEmptyString(value, 'DISCORD_CLIENT_SECRET') && value.length >= 32;
+}
+
 const validators: Record<keyof EnvSchemaShape, (value: string) => boolean> = {
   DATABASE_URL: (v) => validateNonEmptyString(v, 'DATABASE_URL') && validateUrl(v, 'DATABASE_URL'),
   NEXTAUTH_SECRET: validateNextAuthSecret,
@@ -94,6 +119,11 @@ const validators: Record<keyof EnvSchemaShape, (value: string) => boolean> = {
   NODE_ENV: validateNodeEnv,
   NEXT_PUBLIC_API_URL: (v) => validateNonEmptyString(v, 'NEXT_PUBLIC_API_URL') && validateUrl(v, 'NEXT_PUBLIC_API_URL'),
   OGL_RENDER_MODE: validateOglRenderMode,
+  GOOGLE_CLIENT_ID: validateGoogleClientId,
+  GOOGLE_CLIENT_SECRET: validateGoogleClientSecret,
+  STEAM_API_KEY: validateSteamApiKey,
+  DISCORD_CLIENT_ID: validateDiscordClientId,
+  DISCORD_CLIENT_SECRET: validateDiscordClientSecret,
   LOG_LEVEL: validateLogLevel,
   RATE_LIMIT_MAX: validatePositiveInteger,
   RATE_LIMIT_WINDOW_MS: validatePositiveInteger,
@@ -107,6 +137,11 @@ const requiredVars: (keyof EnvSchemaShape)[] = [
   'NODE_ENV',
   'NEXT_PUBLIC_API_URL',
   'OGL_RENDER_MODE',
+  'GOOGLE_CLIENT_ID',
+  'GOOGLE_CLIENT_SECRET',
+  'STEAM_API_KEY',
+  'DISCORD_CLIENT_ID',
+  'DISCORD_CLIENT_SECRET',
 ];
 
 const optionalVarsWithDefaults: Partial<Record<keyof EnvSchemaShape, string>> = {
@@ -122,174 +157,82 @@ let featureFlags: FeatureFlags | null = null;
 function performValidation(): ValidatedEnv {
   const missingVars: string[] = [];
   const invalidVars: string[] = [];
-  const result: Partial<ValidatedEnv> = {};
+  const config: Partial<ValidatedEnv> = {};
 
-  // Check required variables
   for (const varName of requiredVars) {
     const value = process.env[varName];
     if (value === undefined || value === '') {
       missingVars.push(varName);
-    } else if (!validators[varName](value)) {
-      invalidVars.push(varName);
-    } else {
-      result[varName] = value as ValidatedEnv[typeof varName];
+      continue;
     }
+    const validator = validators[varName];
+    if (validator && !validator(value)) {
+      invalidVars.push(varName);
+      continue;
+    }
+    config[varName] = value;
   }
 
-  // Check optional variables with defaults
   for (const [varName, defaultValue] of Object.entries(optionalVarsWithDefaults)) {
-    const key = varName as keyof EnvSchemaShape;
-    const value = process.env[key];
-    if (value === undefined || value === '') {
-      result[key] = defaultValue as ValidatedEnv[typeof key];
-    } else if (!validators[key](value)) {
+    const value = process.env[varName] ?? defaultValue;
+    const validator = validators[varName as keyof EnvSchemaShape];
+    if (validator && !validator(value)) {
       invalidVars.push(varName);
-    } else {
-      result[key] = value as ValidatedEnv[typeof key];
+      continue;
     }
+    config[varName as keyof EnvSchemaShape] = value;
   }
 
   if (missingVars.length > 0 || invalidVars.length > 0) {
     throw new EnvironmentValidationError(missingVars, invalidVars);
   }
 
-  return result as ValidatedEnv;
+  return config as ValidatedEnv;
 }
 
-function initializeFeatureFlags(env: ValidatedEnv): FeatureFlags {
-  const isDevelopment = env.NODE_ENV === 'development';
-  const isProduction = env.NODE_ENV === 'production';
-  
-  return {
-    enableProfiling: isDevelopment || process.env.ENABLE_PROFILING === 'true',
-    enableTelemetry: isProduction && process.env.ENABLE_TELEMETRY !== 'false',
-    enableCaching: process.env.ENABLE_CACHING !== 'false',
-    enableExperimentalFeatures: isDevelopment && process.env.ENABLE_EXPERIMENTAL === 'true',
-    enableDebugPanel: isDevelopment && process.env.ENABLE_DEBUG_PANEL !== 'false',
-  };
-}
-
-/**
- * Validates all environment variables at runtime.
- * Throws EnvironmentValidationError if validation fails.
- * Call this early in your application startup (e.g., in a custom _app.tsx or middleware).
- */
 export function validateEnvironment(): ValidatedEnv {
   if (validatedConfig) {
     return validatedConfig;
   }
 
   if (validationPromise) {
-    // If validation is already in progress, wait for it
-    return validationPromise.then((config) => config);
+    return validationPromise as unknown as ValidatedEnv;
   }
 
   validationPromise = Promise.resolve().then(() => {
     validatedConfig = performValidation();
-    featureFlags = initializeFeatureFlags(validatedConfig);
     return validatedConfig;
   });
 
-  return validationPromise;
+  return validationPromise as unknown as ValidatedEnv;
 }
 
-/**
- * Gets the validated environment configuration.
- * Must call validateEnvironment() first, or this will throw.
- */
-export function getValidatedEnv(): ValidatedEnv {
-  if (!validatedConfig) {
-    throw new Error('Environment not validated. Call validateEnvironment() first.');
-  }
+export function getValidatedEnvironment(): ValidatedEnv | null {
   return validatedConfig;
 }
 
-/**
- * Gets a specific feature flag value.
- * Initializes feature flags if not already done.
- */
-export function getFeatureFlag<K extends keyof FeatureFlags>(flag: K): FeatureFlags[K] {
-  if (!featureFlags) {
-    if (!validatedConfig) {
-      validateEnvironment();
-    }
-    if (validatedConfig && !featureFlags) {
-      featureFlags = initializeFeatureFlags(validatedConfig);
-    }
+export function getFeatureFlags(): FeatureFlags {
+  if (featureFlags) {
+    return featureFlags;
   }
+
+  const env = validateEnvironment();
   
-  if (!featureFlags) {
-    throw new Error('Feature flags not initialized');
-  }
-  
-  return featureFlags[flag];
+  featureFlags = {
+    enableProfiling: env.NODE_ENV === 'development',
+    enableTelemetry: env.NODE_ENV === 'production',
+    enableCaching: env.NODE_ENV !== 'test',
+    enableExperimentalFeatures: env.NODE_ENV === 'development',
+    enableDebugPanel: env.NODE_ENV === 'development' && env.LOG_LEVEL === 'debug',
+  };
+
+  return featureFlags;
 }
 
-/**
- * Gets all feature flags as a read-only object.
- */
-export function getAllFeatureFlags(): Readonly<FeatureFlags> {
-  if (!featureFlags) {
-    if (!validatedConfig) {
-      validateEnvironment();
-    }
-    if (validatedConfig && !featureFlags) {
-      featureFlags = initializeFeatureFlags(validatedConfig);
-    }
-  }
-  
-  if (!featureFlags) {
-    throw new Error('Feature flags not initialized');
-  }
-  
-  return Object.freeze({ ...featureFlags });
-}
-
-/**
- * Checks if a feature is enabled (shorthand for getFeatureFlag).
- */
-export function isFeatureEnabled(flag: keyof FeatureFlags): boolean {
-  return getFeatureFlag(flag) === true;
-}
-
-/**
- * Resets the validation state (useful for testing).
- * @internal
- */
-export function _resetValidationState(): void {
+export function resetEnvironmentValidation(): void {
   validatedConfig = null;
   validationPromise = null;
   featureFlags = null;
-}
-
-/**
- * Type-safe access to environment variables with validation.
- * Use this instead of process.env directly in application code.
- */
-export function getEnv<K extends keyof ValidatedEnv>(key: K): ValidatedEnv[K] {
-  const env = getValidatedEnv();
-  return env[key];
-}
-
-/**
- * Checks if we're running in development mode.
- */
-export function isDevelopment(): boolean {
-  return getValidatedEnv().NODE_ENV === 'development';
-}
-
-/**
- * Checks if we're running in production mode.
- */
-export function isProduction(): boolean {
-  return getValidatedEnv().NODE_ENV === 'production';
-}
-
-/**
- * Checks if we're running in test mode.
- */
-export function isTest(): boolean {
-  return getValidatedEnv().NODE_ENV === 'test';
 }
 
 export { EnvironmentValidationError };
