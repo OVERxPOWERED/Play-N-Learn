@@ -1,599 +1,258 @@
-openapi: 3.0.3
-info:
-  title: Game Session API
-  version: 1.0.0
-  description: |
-    API for managing multiplayer game sessions, player state, and real-time synchronization.
-  contact:
-    name: Platform Team
-    email: platform@example.com
-  license:
-    name: MIT
-    url: https://opensource.org/licenses/MIT
+// app/providers/QueryProvider.tsx
+'use client';
 
-servers:
-  - url: https://api.example.com
-    description: Production server
-  - url: http://localhost:3000
-    description: Development server
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
+import { useState, type ReactNode } from 'react';
 
-tags:
-  - name: Game Sessions
-    description: Game session lifecycle management
-  - name: Players
-    description: Player management within sessions
-  - name: Game State
-    description: Real-time game state operations
-  - name: WebSocket
-    description: Real-time synchronization endpoints
+interface QueryProviderProps {
+  children: ReactNode;
+}
 
-components:
-  securitySchemes:
-    SessionAuth:
-      type: apiKey
-      in: cookie
-      name: next-auth.session-token
-      description: NextAuth.js session cookie
-    BearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
-      description: Server-to-server API token
+export function QueryProvider({ children }: QueryProviderProps) {
+  const [queryClient] = useState(
+    () =>
+      new QueryClient({
+        defaultOptions: {
+          queries: {
+            staleTime: 1000 * 30, // 30 seconds
+            gcTime: 1000 * 60 * 5, // 5 minutes
+            retry: (failureCount, error) => {
+              if (error instanceof ApiError && error.status === 401) return false;
+              return failureCount < 3;
+            },
+            retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
+            refetchOnWindowFocus: false,
+            refetchOnReconnect: 'always',
+          },
+          mutations: {
+            retry: (failureCount, error) => {
+              if (error instanceof ApiError && error.status >= 400 && error.status < 500) return false;
+              return failureCount < 2;
+            },
+            retryDelay: 1000,
+          },
+        },
+      })
+  );
 
-  schemas:
-    # Core domain models
-    Player:
-      type: object
-      required:
-        - id
-        - name
-        - color
-        - isHost
-        - connected
-        - score
-        - joinedAt
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: Unique player identifier
-          example: "550e8400-e29b-41d4-a716-446655440000"
-        name:
-          type: string
-          minLength: 1
-          maxLength: 32
-          pattern: '^[a-zA-Z0-9_-]+$'
-          description: Player display name
-          example: "PlayerOne"
-        color:
-          type: string
-          pattern: '^#[0-9A-Fa-f]{6}$'
-          description: Player color in hex format
-          example: "#FF5733"
-        isHost:
-          type: boolean
-          description: Whether this player is the session host
-          example: false
-        connected:
-          type: boolean
-          description: Current connection status
-          example: true
-        score:
-          type: integer
-          minimum: 0
-          description: Current game score
-          example: 1250
-        joinedAt:
-          type: string
-          format: date-time
-          description: Timestamp when player joined
-          example: "2024-01-15T10:30:00.000Z"
-        metadata:
-          type: object
-          additionalProperties: true
-          description: Optional player metadata
-          example: { "avatar": "robot", "level": 5 }
+  return (
+    <QueryClientProvider client={queryClient}>
+      {children}
+      <ReactQueryDevtools initialIsOpen={false} />
+    </QueryClientProvider>
+  );
+}
+```
 
-    GameSession:
-      type: object
-      required:
-        - id
-        - code
-        - hostId
-        - status
-        - maxPlayers
-        - players
-        - createdAt
-        - updatedAt
-      properties:
-        id:
-          type: string
-          format: uuid
-          description: Unique session identifier
-          example: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
-        code:
-          type: string
-          pattern: '^[A-Z0-9]{6}$'
-          description: Human-readable session code
-          example: "ABC123"
-        hostId:
-          type: string
-          format: uuid
-          description: Host player ID
-          example: "550e8400-e29b-41d4-a716-446655440000"
-        status:
-          type: string
-          enum: [waiting, starting, active, paused, finished, cancelled]
-          description: Current session status
-          example: "waiting"
-        maxPlayers:
-          type: integer
-          minimum: 2
-          maximum: 8
-          description: Maximum number of players
-          example: 4
-        currentPlayers:
-          type: integer
-          minimum: 0
-          description: Current number of connected players
-          example: 2
-        players:
-          type: array
-          items:
-            $ref: '#/components/schemas/Player'
-          description: Array of players in session
-        settings:
-          $ref: '#/components/schemas/GameSettings'
-        createdAt:
-          type: string
-          format: date-time
-          example: "2024-01-15T10:00:00.000Z"
-        updatedAt:
-          type: string
-          format: date-time
-          example: "2024-01-15T10:30:00.000Z"
-        startedAt:
-          type: string
-          format: date-time
-          nullable: true
-          example: "2024-01-15T10:35:00.000Z"
-        finishedAt:
-          type: string
-          format: date-time
-          nullable: true
-          example: null
+### API Client with Error Handling
 
-    GameSettings:
-      type: object
-      required:
-        - gameMode
-        - difficulty
-        - roundTimeLimit
-        - maxRounds
-      properties:
-        gameMode:
-          type: string
-          enum: [classic, timed, survival, custom]
-          example: "classic"
-        difficulty:
-          type: string
-          enum: [easy, medium, hard, expert]
-          example: "medium"
-        roundTimeLimit:
-          type: integer
-          minimum: 30
-          maximum: 300
-          description: Seconds per round
-          example: 60
-        maxRounds:
-          type: integer
-          minimum: 1
-          maximum: 20
-          example: 5
-        allowSpectators:
-          type: boolean
-          default: true
-          example: true
-        customRules:
-          type: object
-          additionalProperties: true
-          example: { "powerUps": true, "friendlyFire": false }
+```ts
+// lib/api/client.ts
+export class ApiError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly code: string,
+    message: string,
+    public readonly details?: Record<string, unknown>
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
 
-    GameState:
-      type: object
-      required:
-        - sessionId
-        - currentRound
-        - roundState
-        - playerStates
-        - timestamp
-        - version
-      properties:
-        sessionId:
-          type: string
-          format: uuid
-          example: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
-        currentRound:
-          type: integer
-          minimum: 0
-          example: 2
-        roundState:
-          type: string
-          enum: [waiting, countdown, active, paused, roundEnd, gameEnd]
-          example: "active"
-        roundStartTime:
-          type: string
-          format: date-time
-          nullable: true
-          example: "2024-01-15T10:35:10.000Z"
-        roundEndTime:
-          type: string
-          format: date-time
-          nullable: true
-          example: null
-        playerStates:
-          type: array
-          items:
-            $ref: '#/components/schemas/PlayerState'
-        timestamp:
-          type: string
-          format: date-time
-          description: Server timestamp of this state
-          example: "2024-01-15T10:36:00.000Z"
-        version:
-          type: integer
-          minimum: 1
-          description: Monotonically increasing version for conflict resolution
-          example: 42
+async function handleResponse<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}));
+    throw new ApiError(
+      response.status,
+      errorData.code || 'UNKNOWN_ERROR',
+      errorData.message || response.statusText,
+      errorData.details
+    );
+  }
+  if (response.status === 204) return undefined as T;
+  return response.json();
+}
 
-    PlayerState:
-      type: object
-      required:
-        - playerId
-        - position
-        - velocity
-        - health
-        - isAlive
-        - lastInput
-      properties:
-        playerId:
-          type: string
-          format: uuid
-          example: "550e8400-e29b-41d4-a716-446655440000"
-        position:
-          $ref: '#/components/schemas/Vector2'
-        velocity:
-          $ref: '#/components/schemas/Vector2'
-        health:
-          type: integer
-          minimum: 0
-          maximum: 100
-          example: 85
-        isAlive:
-          type: boolean
-          example: true
-        lastInput:
-          $ref: '#/components/schemas/PlayerInput'
-        score:
-          type: integer
-          minimum: 0
-          example: 1250
+export const apiClient = {
+  async get<T>(url: string, init?: RequestInit): Promise<T> {
+    const response = await fetch(url, {
+      ...init,
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        ...init?.headers,
+      },
+      credentials: 'include',
+    });
+    return handleResponse<T>(response);
+  },
 
-    Vector2:
-      type: object
-      required:
-        - x
-        - y
-      properties:
-        x:
-          type: number
-          format: float
-          example: 100.5
-        y:
-          type: number
-          format: float
-          example: 200.3
+  async post<T>(url: string, body: unknown, init?: RequestInit): Promise<T> {
+    const response = await fetch(url, {
+      ...init,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...init?.headers,
+      },
+      body: JSON.stringify(body),
+      credentials: 'include',
+    });
+    return handleResponse<T>(response);
+  },
 
-    PlayerInput:
-      type: object
-      required:
-        - sequence
-        - timestamp
-        - actions
-      properties:
-        sequence:
-          type: integer
-          minimum: 0
-          description: Input sequence number for reconciliation
-          example: 15
-        timestamp:
-          type: string
-          format: date-time
-          example: "2024-01-15T10:36:00.123Z"
-        actions:
-          type: object
-          properties:
-            moveUp:
-              type: boolean
-            moveDown:
-              type: boolean
-            moveLeft:
-              type: boolean
-            moveRight:
-              type: boolean
-            action1:
-              type: boolean
-            action2:
-              type: boolean
+  async patch<T>(url: string, body: unknown, init?: RequestInit): Promise<T> {
+    const response = await fetch(url, {
+      ...init,
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        ...init?.headers,
+      },
+      body: JSON.stringify(body),
+      credentials: 'include',
+    });
+    return handleResponse<T>(response);
+  },
 
-    # Request/Response bodies
-    CreateSessionRequest:
-      type: object
-      required:
-        - maxPlayers
-        - settings
-      properties:
-        maxPlayers:
-          type: integer
-          minimum: 2
-          maximum: 8
-          example: 4
-        settings:
-          $ref: '#/components/schemas/GameSettings'
-        isPrivate:
-          type: boolean
-          default: false
-          example: false
+  async delete<T>(url: string, init?: RequestInit): Promise<T> {
+    const response = await fetch(url, {
+      ...init,
+      method: 'DELETE',
+      headers: {
+        'Content-Type': 'application/json',
+        ...init?.headers,
+      },
+      credentials: 'include',
+    });
+    return handleResponse<T>(response);
+  },
+};
 
-    CreateSessionResponse:
-      type: object
-      required:
-        - session
-        - player
-      properties:
-        session:
-          $ref: '#/components/schemas/GameSession'
-        player:
-          $ref: '#/components/schemas/Player'
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3000';
 
-    JoinSessionRequest:
-      type: object
-      required:
-        - code
-        - playerName
-      properties:
-        code:
-          type: string
-          pattern: '^[A-Z0-9]{6}$'
-          example: "ABC123"
-        playerName:
-          type: string
-          minLength: 1
-          maxLength: 32
-          pattern: '^[a-zA-Z0-9_-]+$'
-          example: "PlayerTwo"
+export const endpoints = {
+  gameSessions: {
+    list: () => `${API_BASE}/api/game-sessions`,
+    create: () => `${API_BASE}/api/game-sessions`,
+    get: (id: string) => `${API_BASE}/api/game-sessions/${id}`,
+    update: (id: string) => `${API_BASE}/api/game-sessions/${id}`,
+    delete: (id: string) => `${API_BASE}/api/game-sessions/${id}`,
+    join: (id: string) => `${API_BASE}/api/game-sessions/${id}/join`,
+    leave: (id: string) => `${API_BASE}/api/game-sessions/${id}/leave`,
+    start: (id: string) => `${API_BASE}/api/game-sessions/${id}/start`,
+    pause: (id: string) => `${API_BASE}/api/game-sessions/${id}/pause`,
+    finish: (id: string) => `${API_BASE}/api/game-sessions/${id}/finish`,
+  },
+  players: {
+    list: (sessionId: string) => `${API_BASE}/api/game-sessions/${sessionId}/players`,
+    get: (sessionId: string, playerId: string) => `${API_BASE}/api/game-sessions/${sessionId}/players/${playerId}`,
+    update: (sessionId: string, playerId: string) => `${API_BASE}/api/game-sessions/${sessionId}/players/${playerId}`,
+    kick: (sessionId: string, playerId: string) => `${API_BASE}/api/game-sessions/${sessionId}/players/${playerId}/kick`,
+  },
+  gameState: {
+    get: (sessionId: string) => `${API_BASE}/api/game-sessions/${sessionId}/state`,
+    update: (sessionId: string) => `${API_BASE}/api/game-sessions/${sessionId}/state`,
+    sync: (sessionId: string) => `${API_BASE}/api/game-sessions/${sessionId}/state/sync`,
+  },
+  rivals: {
+    list: () => `${API_BASE}/api/rivals`,
+    get: (id: string) => `${API_BASE}/api/rivals/${id}`,
+    challenge: (id: string) => `${API_BASE}/api/rivals/${id}/challenge`,
+    accept: (id: string) => `${API_BASE}/api/rivals/${id}/accept`,
+    decline: (id: string) => `${API_BASE}/api/rivals/${id}/decline`,
+    history: (id: string) => `${API_BASE}/api/rivals/${id}/history`,
+  },
+};
+```
 
-    JoinSessionResponse:
-      type: object
-      required:
-        - session
-        - player
-      properties:
-        session:
-          $ref: '#/components/schemas/GameSession'
-        player:
-          $ref: '#/components/schemas/Player'
+---
 
-    UpdateSessionRequest:
-      type: object
-      properties:
-        status:
-          type: string
-          enum: [waiting, starting, active, paused, finished, cancelled]
-        settings:
-          $ref: '#/components/schemas/GameSettings'
-        maxPlayers:
-          type: integer
-          minimum: 2
-          maximum: 8
+## Query Key Factory Patterns
 
-    UpdatePlayerRequest:
-      type: object
-      properties:
-        name:
-          type: string
-          minLength: 1
-          maxLength: 32
-          pattern: '^[a-zA-Z0-9_-]+$'
-        color:
-          type: string
-          pattern: '^#[0-9A-Fa-f]{6}$'
-        metadata:
-          type: object
-          additionalProperties: true
+### Game Session Keys
 
-    SubmitInputRequest:
-      type: object
-      required:
-        - inputs
-      properties:
-        inputs:
-          type: array
-          items:
-            $ref: '#/components/schemas/PlayerInput'
-          minItems: 1
-          maxItems: 60
+```ts
+// lib/query-keys/gameSessionKeys.ts
+import type { GameSessionStatus } from '@/types/api';
 
-    SubmitInputResponse:
-      type: object
-      required:
-        - acknowledged
-        - serverVersion
-      properties:
-        acknowledged:
-          type: array
-          items:
-            type: integer
-          description: Sequence numbers acknowledged by server
-          example: [15, 16, 17]
-        serverVersion:
-          type: integer
-          description: Latest server game state version
-          example: 45
+export const gameSessionKeys = {
+  all: ['gameSessions'] as const,
+  lists: () => [...gameSessionKeys.all, 'list'] as const,
+  list: (filters: GameSessionListFilters) => [...gameSessionKeys.lists(), filters] as const,
+  details: () => [...gameSessionKeys.all, 'detail'] as const,
+  detail: (id: string) => [...gameSessionKeys.details(), id] as const,
+  players: (sessionId: string) => [...gameSessionKeys.detail(sessionId), 'players'] as const,
+  player: (sessionId: string, playerId: string) => [...gameSessionKeys.players(sessionId), playerId] as const,
+  state: (sessionId: string) => [...gameSessionKeys.detail(sessionId), 'state'] as const,
+  history: (sessionId: string) => [...gameSessionKeys.detail(sessionId), 'history'] as const,
+  byCode: (code: string) => [...gameSessionKeys.all, 'byCode', code] as const,
+  byStatus: (status: GameSessionStatus) => [...gameSessionKeys.lists(), { status }] as const,
+  byHost: (hostId: string) => [...gameSessionKeys.lists(), { hostId }] as const,
+};
 
-    ErrorResponse:
-      type: object
-      required:
-        - error
-        - message
-        - statusCode
-        - timestamp
-      properties:
-        error:
-          type: string
-          example: "VALIDATION_ERROR"
-        message:
-          type: string
-          example: "Invalid session code format"
-        statusCode:
-          type: integer
-          example: 400
-        timestamp:
-          type: string
-          format: date-time
-          example: "2024-01-15T10:30:00.000Z"
-        details:
-          type: array
-          items:
-            type: object
-            properties:
-              field:
-                type: string
-              message:
-                type: string
-              code:
-                type: string
+export interface GameSessionListFilters {
+  status?: GameSessionStatus;
+  hostId?: string;
+  playerId?: string;
+  limit?: number;
+  offset?: number;
+  sortBy?: 'createdAt' | 'updatedAt' | 'code';
+  sortOrder?: 'asc' | 'desc';
+}
+```
 
-    PaginatedResponse:
-      type: object
-      required:
-        - data
-        - pagination
-      properties:
-        data:
-          type: array
-          items:
-            type: object
-        pagination:
-          type: object
-          required:
-            - page
-            - limit
-            - total
-            - totalPages
-          properties:
-            page:
-              type: integer
-              example: 1
-            limit:
-              type: integer
-              example: 20
-            total:
-              type: integer
-              example: 150
-            totalPages:
-              type: integer
-              example: 8
+### Rival Keys
 
-  parameters:
-    SessionIdParam:
-      name: id
-      in: path
-      required: true
-      schema:
-        type: string
-        format: uuid
-      description: Game session UUID
+```ts
+// lib/query-keys/rivalKeys.ts
+export const rivalKeys = {
+  all: ['rivals'] as const,
+  lists: () => [...rivalKeys.all, 'list'] as const,
+  list: (filters: RivalListFilters) => [...rivalKeys.lists(), filters] as const,
+  details: () => [...rivalKeys.all, 'detail'] as const,
+  detail: (id: string) => [...rivalKeys.details(), id] as const,
+  history: (id: string) => [...rivalKeys.detail(id), 'history'] as const,
+  challenges: () => [...rivalKeys.all, 'challenges'] as const,
+  pendingChallenges: (userId: string) => [...rivalKeys.challenges(), 'pending', userId] as const,
+  sentChallenges: (userId: string) => [...rivalKeys.challenges(), 'sent', userId] as const,
+  byUser: (userId: string) => [...rivalKeys.lists(), { userId }] as const,
+};
 
-    PlayerIdParam:
-      name: playerId
-      in: path
-      required: true
-      schema:
-        type: string
-        format: uuid
-      description: Player UUID
+export interface RivalListFilters {
+  userId?: string;
+  status?: 'pending' | 'accepted' | 'declined' | 'blocked';
+  limit?: number;
+  offset?: number;
+}
+```
 
-    PaginationParams:
-      - name: page
-        in: query
-        schema:
-          type: integer
-          minimum: 1
-          default: 1
-      - name: limit
-        in: query
-        schema:
-          type: integer
-          minimum: 1
-          maximum: 100
-          default: 20
-      - name: sort
-        in: query
-        schema:
-          type: string
-          enum: [createdAt, updatedAt, code, status]
-          default: createdAt
-      - name: order
-        in: query
-        schema:
-          type: string
-          enum: [asc, desc]
-          default: desc
+### Player Keys
 
-paths:
-  /api/game-sessions:
-    get:
-      tags: [Game Sessions]
-      summary: List game sessions
-      description: |
-        Retrieve a paginated list of game sessions. Supports filtering by status.
-        Requires authentication.
-      security:
-        - SessionAuth: []
-      parameters:
-        - $ref: '#/components/parameters/PaginationParams'
-        - name: status
-          in: query
-          schema:
-            type: string
-            enum: [waiting, starting, active, paused, finished, cancelled]
-          description: Filter by session status
-        - name: hostId
-          in: query
-          schema:
-            type: string
-            format: uuid
-          description: Filter by host player ID
-      responses:
-        '200':
-          description: Successful response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PaginatedResponse'
-              example:
-                data:
-                  - id: "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
-                    code: "ABC123"
-                    hostId: "550e8400-e29b-41d4-a716-446655440000"
-                    status: "waiting"
-                    maxPlayers: 4
-                    currentPlayers: 2
-                    players: []
-                    settings:
-                      gameMode: "classic"
-                      difficulty: "medium"
-                      roundTimeLimit: 60
-                      maxRounds: 5
-                    createdAt: "2024-01-15T10:00:00.0
+```ts
+// lib/query-keys/playerKeys.ts
+export const playerKeys = {
+  all: ['players'] as const,
+  lists: () => [...playerKeys.all, 'list'] as const,
+  list: (sessionId: string, filters?: PlayerListFilters) => [...playerKeys.lists(), sessionId, filters] as const,
+  details: () => [...playerKeys.all, 'detail'] as const,
+  detail: (sessionId: string, playerId: string) => [...playerKeys.details(), sessionId, playerId] as const,
+  current: (sessionId: string) => [...playerKeys.all, 'current', sessionId] as const,
+  leaderboard: (sessionId: string) => [...playerKeys.all, 'leaderboard', sessionId] as const,
+};
+
+export interface PlayerListFilters {
+  connected?: boolean;
+  isHost?: boolean;
+  sortBy?: 'score' | 'joinedAt' | 'name';
+  sortOrder?: 'asc' | 'desc';
+}
+```
+
+---
+
+## Hook Usage Examples
+
+### Game Session Hooks
