@@ -148,31 +148,31 @@ export function validateEnv(): EnvConfig {
   }
 
   try {
-    // Required: Redis URL for caching (must be valid redis:// or rediss:// URL)
+    // Required: Redis URL for caching (must be redis:// or rediss://)
     config.REDIS_URL = validateRequired(
       'REDIS_URL',
       process.env.REDIS_URL,
       isValidRedisUrl,
-      'REDIS_URL must be a valid Redis URL (e.g., redis://localhost:6379 or rediss://user:pass@host:port)'
+      'REDIS_URL must be a valid Redis URL (redis:// or rediss://)'
     );
   } catch (e) {
     errors.push(e instanceof Error ? e.message : String(e));
   }
 
   try {
-    // Required: OpenTelemetry exporter endpoint for telemetry
+    // Required: OpenTelemetry exporter endpoint
     config.OTEL_EXPORTER_OTLP_ENDPOINT = validateRequired(
       'OTEL_EXPORTER_OTLP_ENDPOINT',
       process.env.OTEL_EXPORTER_OTLP_ENDPOINT,
       isValidUrl,
-      'OTEL_EXPORTER_OTLP_ENDPOINT must be a valid URL (e.g., https://otel-collector:4318/v1/traces)'
+      'OTEL_EXPORTER_OTLP_ENDPOINT must be a valid URL'
     );
   } catch (e) {
     errors.push(e instanceof Error ? e.message : String(e));
   }
 
   try {
-    // Required: Public API URL for client-side API calls
+    // Required: Public API URL for client-side calls
     config.NEXT_PUBLIC_API_URL = validateRequired(
       'NEXT_PUBLIC_API_URL',
       process.env.NEXT_PUBLIC_API_URL,
@@ -183,14 +183,18 @@ export function validateEnv(): EnvConfig {
     errors.push(e instanceof Error ? e.message : String(e));
   }
 
-  // Optional: GSAP debug flag
+  // Optional: GSAP debug flag (defaults to false)
   config.NEXT_PUBLIC_GSAP_DEBUG = parseBoolean(process.env.NEXT_PUBLIC_GSAP_DEBUG, false);
 
-  // Optional: OGL debug flag
+  // Optional: OGL debug flag (defaults to false)
   config.NEXT_PUBLIC_OGL_DEBUG = parseBoolean(process.env.NEXT_PUBLIC_OGL_DEBUG, false);
 
-  // Optional: NODE_ENV with validation
-  config.NODE_ENV = validateNodeEnv(process.env.NODE_ENV);
+  // Optional: NODE_ENV with validation (defaults to development)
+  try {
+    config.NODE_ENV = validateNodeEnv(process.env.NODE_ENV);
+  } catch (e) {
+    errors.push(e instanceof Error ? e.message : String(e));
+  }
 
   // If any errors collected, throw aggregated error
   if (errors.length > 0) {
@@ -198,21 +202,25 @@ export function validateEnv(): EnvConfig {
       'Environment validation failed:',
       ...errors.map((err, i) => `  ${i + 1}. ${err}`),
       '',
-      'Please check your .env file and ensure all required variables are set correctly.',
+      'Please check your .env file and ensure all required variables are set correctly.'
     ].join('\n');
     
     throw new Error(errorMessage);
   }
 
-  // Cache and return validated config
-  validatedEnv = config as EnvConfig;
-  return validatedEnv;
+  // Type assertion safe because all required fields are validated above
+  const finalConfig = config as EnvConfig;
+  
+  // Cache for subsequent calls
+  validatedEnv = finalConfig;
+  
+  return finalConfig;
 }
 
 /**
  * Returns the validated environment configuration.
  * Throws if validation hasn't been run or failed.
- * Use this for typed access to environment variables throughout the application.
+ * Use this for type-safe access throughout the application.
  */
 export function getEnv(): EnvConfig {
   if (!validatedEnv) {
@@ -222,32 +230,21 @@ export function getEnv(): EnvConfig {
 }
 
 /**
- * Resets the cached validation (useful for testing)
+ * Resets the cached validation (primarily for testing)
  */
 export function resetEnvValidation(): void {
   validatedEnv = null;
 }
 
 /**
- * Type-safe accessor for a specific environment variable
+ * Checks if all required environment variables are present without throwing.
+ * Useful for health checks or conditional initialization.
  */
-export function getEnvVar<K extends keyof EnvConfig>(key: K): EnvConfig[K] {
-  return getEnv()[key];
-}
-
-// Run validation at module load time in non-test environments
-// This ensures fail-fast behavior during application startup
-if (process.env.NODE_ENV !== 'test') {
-  // Use IIFE to avoid top-level await and handle errors gracefully
-  (() => {
-    try {
-      validateEnv();
-    } catch (error) {
-      // In development, log the error but don't throw to allow hot-reloading
-      // In production, the error will be thrown by getEnv() when first accessed
-      if (process.env.NODE_ENV === 'development') {
-        console.error('[envValidation] Environment validation failed:', error instanceof Error ? error.message : String(error));
-      }
-    }
-  })();
+export function hasValidEnv(): boolean {
+  try {
+    validateEnv();
+    return true;
+  } catch {
+    return false;
+  }
 }
